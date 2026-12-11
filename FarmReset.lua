@@ -1,133 +1,490 @@
--- Farm Reset: step 1 test build.
--- Goal: prove that on WoW: Forever an addon can, in response to a chat message,
---   1) invite a player, 2) promote them to leader, 3) leave the group.
--- Everything else (queue, farm codes, timeouts, settings) comes in step 2.
+-- Farm Reset
+-- A helper character invites a player and their alt into one group, hands
+-- over leader on !lead, then leaves and serves the next person in line.
+--
+-- Commands players type (guild chat, whisper, or party chat once grouped):
+--   !farm [code]  ask for an invite. With a code, only characters using the
+--                 same code are grouped together.
+--   !lead         take leader; the helper then leaves.
+--   !cancel       leave the queue, or end your session.
+--   !help         get a short how-to by whisper.
 
 local ADDON = ...
 local PREFIX = "|cff33ff99Farm Reset|r: "
 
-local enabled = true
+local DEFAULTS = {
+  enabled = true,
+  allowNonGuild = false, -- whispers from players outside the guild
+  groupSize = 2,         -- characters per session, helper not counted
+  inviteTimeout = 90,    -- seconds to accept an invite
+  sessionTimeout = 300,  -- seconds from session start until !lead
+  verbose = true,        -- print activity in the helper's chat
+}
+
+local db
+local session -- { code, members = {key = {name, joined, invitedAt}}, count, startedAt }
+local queue = {} -- array of { name, key, code }
+local lastSeen = {} -- key -> time, simple rate limit
+local busyLeaving = false
+
+------------------------------------------------------------------------
+-- Helpers
+------------------------------------------------------------------------
+
+local InviteFn  = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
+local PromoteFn = (C_PartyInfo and C_PartyInfo.PromoteToLeader) or PromoteToLeader
+local LeaveFn   = (C_PartyInfo and C_PartyInfo.LeaveParty) or LeaveParty
 
 local function Print(msg)
   DEFAULT_CHAT_FRAME:AddMessage(PREFIX .. tostring(msg))
 end
 
--- Prefer the C_PartyInfo versions; fall back to the old globals if a client lacks them.
-local InviteFn  = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
-local PromoteFn = (C_PartyInfo and C_PartyInfo.PromoteToLeader) or PromoteToLeader
-local LeaveFn   = (C_PartyInfo and C_PartyInfo.LeaveParty) or LeaveParty
-
--- Calls fn in protected mode and reports what happened, so the test shows
--- exactly which step the game blocks, if any.
-local function Try(label, fn, ...)
-  if not fn then
-    Print(label .. ": FAILED (function not available on this client)")
-    return false
-  end
-  local ok, err = pcall(fn, ...)
-  if ok then
-    Print(label .. ": ok")
-  else
-    Print(label .. ": FAILED (" .. tostring(err) .. ")")
-  end
-  return ok
+local function Log(msg)
+  if db and db.verbose then Print(msg) end
 end
 
 local function IsSecret(v)
   return issecretvalue and issecretvalue(v) or false
 end
 
+local function Key(name)
+  return Ambiguate(name, "none"):lower()
+end
+
 local function Whisper(target, msg)
   pcall(SendChatMessage, "[Farm Reset] " .. msg, "WHISPER", nil, target)
 end
 
--- Is the named player in our party right now?
-local function InMyGroup(name)
-  if UnitInParty(name) or UnitInRaid(name) then return true end
-  local short = Ambiguate(name, "none")
-  return UnitInParty(short) or UnitInRaid(short)
+local function Call(label, fn, ...)
+  if not fn then
+    Print(label .. " failed: not available on this client")
+    return false
+  end
+  local ok, err = pcall(fn, ...)
+  if not ok then Print(label .. " failed: " .. tostring(err)) end
+  return ok
 end
 
--- Guild-only check for whispers. Guild chat senders are guild members by definition.
+local function InMyGroup(name)
+  local short = Ambiguate(name, "none")
+  return UnitInParty(short) or UnitInRaid(short) or UnitInParty(name) or UnitInRaid(name)
+end
+
 local function IsGuildMember(name)
   if not IsInGuild() then return false end
-  local short = Ambiguate(name, "none")
-  local total = GetNumGuildMembers()
-  for i = 1, total do
+  local k = Key(name)
+  for i = 1, GetNumGuildMembers() do
     local member = GetGuildRosterInfo(i)
-    if member and (member == name or Ambiguate(member, "none") == short) then
-      return true
-    end
+    if member and Key(member) == k then return true end
   end
   return false
 end
 
-local function HandleCommand(text, sender, fromGuild)
-  if not enabled then return end
-  if IsSecret(text) or IsSecret(sender) then return end
-  local cmd = text:lower():match("^%s*(!%a+)")
-  if cmd ~= "!farm" and cmd ~= "!lead" then return end
-
-  if not fromGuild and not IsGuildMember(sender) then
-    Print("Ignored " .. cmd .. " from " .. sender .. " (not in guild)")
-    return
+local function QueuePosition(key)
+  for i, entry in ipairs(queue) do
+    if entry.key == key then return i end
   end
+end
 
-  if cmd == "!farm" then
-    if InMyGroup(sender) then
-      Whisper(sender, "You're already in my group.")
-      return
-    end
-    if Try("Invite " .. sender, InviteFn, sender) then
-      Whisper(sender, "Invite sent. Type !farm from your alt next, then !lead.")
-    end
-  elseif cmd == "!lead" then
-    if not InMyGroup(sender) then
-      Whisper(sender, "You need to be in my group first. Type !farm.")
-      return
-    end
-    if Try("Promote " .. sender, PromoteFn, sender) then
-      Whisper(sender, "You're leader now. Leaving the group. Happy farming!")
-      -- Short delay so the promotion lands before we leave.
-      C_Timer.After(1, function()
-        Try("Leave group", LeaveFn)
-      end)
+-- Turn a GlobalStrings format like "%s is already in a group." into a Lua
+-- pattern that captures the name.
+local function ToPattern(fmt)
+  if not fmt then return nil end
+  local p = fmt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+  p = p:gsub("%%%%s", "(.+)")
+  return "^" .. p .. "$"
+end
+
+local SYSTEM_FAILS = {
+  { pattern = ToPattern(ERR_ALREADY_IN_GROUP_S), reason = "inGroup" },
+  { pattern = ToPattern(ERR_DECLINE_GROUP_S), reason = "declined" },
+  { pattern = ToPattern(ERR_BAD_PLAYER_NAME_S), reason = "notFound" },
+  { pattern = ToPattern(ERR_PLAYER_WRONG_FACTION), reason = "notFound" },
+}
+local JOINED_PATTERN = ToPattern(ERR_JOINED_GROUP_S)
+
+------------------------------------------------------------------------
+-- Sessions
+------------------------------------------------------------------------
+
+local StartNext -- forward declaration
+
+local function MemberCount()
+  return session and session.count or 0
+end
+
+local function AddToSession(name, key)
+  session.members[key] = { name = name, joined = false, invitedAt = GetTime() }
+  session.count = session.count + 1
+  if Call("Invite " .. name, InviteFn, name) then
+    Log("Invited " .. name .. (session.code and (" (code " .. session.code .. ")") or ""))
+  end
+end
+
+local function RemoveFromSession(key)
+  if session and session.members[key] then
+    session.members[key] = nil
+    session.count = session.count - 1
+  end
+end
+
+local function EndSession(reason)
+  if not session then return end
+  Log("Session ended: " .. reason)
+  session = nil
+  if IsInGroup() then
+    busyLeaving = true
+    Call("Leave group", LeaveFn)
+  end
+  -- Give the server a moment before starting the next group.
+  C_Timer.After(2, function()
+    busyLeaving = false
+    StartNext()
+  end)
+end
+
+local function NewSession(entry)
+  session = { code = entry.code, members = {}, count = 0, startedAt = GetTime() }
+  AddToSession(entry.name, entry.key)
+end
+
+-- Pull queued players into the current session: same code only when the
+-- session has a code, otherwise the next players in line.
+local function FillFromQueue()
+  local i = 1
+  while session and MemberCount() < db.groupSize and i <= #queue do
+    local entry = queue[i]
+    if entry.code == session.code then
+      table.remove(queue, i)
+      Whisper(entry.name, "It's your turn! Invite sent.")
+      AddToSession(entry.name, entry.key)
+    else
+      i = i + 1
     end
   end
 end
 
-local frame = CreateFrame("Frame")
-frame:RegisterEvent("CHAT_MSG_WHISPER")
-frame:RegisterEvent("CHAT_MSG_GUILD")
-frame:RegisterEvent("PLAYER_LOGIN")
-frame:SetScript("OnEvent", function(_, event, text, sender)
-  if event == "PLAYER_LOGIN" then
-    if IsInGuild() and C_GuildInfo and C_GuildInfo.GuildRoster then
-      C_GuildInfo.GuildRoster() -- ask the server for a fresh roster
-    end
-    Print("test build loaded. Type /farmreset for options.")
+function StartNext()
+  if session or busyLeaving or not db.enabled then return end
+  if IsInGroup() then return end -- helper is grouped for something else
+  local entry = table.remove(queue, 1)
+  if not entry then return end
+  Whisper(entry.name, "It's your turn! Invite sent. Type !farm from your alt"
+    .. (entry.code and (" with code " .. entry.code) or "") .. ", then !lead.")
+  NewSession(entry)
+  FillFromQueue()
+end
+
+local function AnnounceQueued(name, key)
+  local pos = QueuePosition(key)
+  Whisper(name, "I'm helping someone else right now. You're #" .. pos
+    .. " in line. I'll whisper you when it's your turn. Type !cancel to leave the line.")
+end
+
+------------------------------------------------------------------------
+-- Commands
+------------------------------------------------------------------------
+
+local function CmdFarm(name, key, code)
+  if session and session.members[key] then
+    Whisper(name, "You're already in this group. Type !farm from your alt, then !lead.")
     return
   end
-  local ok, err = pcall(HandleCommand, text, sender, event == "CHAT_MSG_GUILD")
+  if QueuePosition(key) then
+    AnnounceQueued(name, key)
+    return
+  end
+
+  if not session and IsInGroup() and not busyLeaving then
+    Whisper(name, "I'm busy in another group right now. Try again in a little while.")
+    return
+  end
+
+  if not session and not busyLeaving then
+    NewSession({ name = name, key = key, code = code })
+    Whisper(name, "Invite sent. Type !farm from your alt"
+      .. (code and (" with code " .. code) or "") .. ", then !lead.")
+    return
+  end
+
+  -- A session is running. Join it if it matches, otherwise wait in line.
+  if session and session.code == code and MemberCount() < db.groupSize then
+    AddToSession(name, key)
+    Whisper(name, "Invite sent. Type !lead once everyone is in.")
+    return
+  end
+
+  table.insert(queue, { name = name, key = key, code = code })
+  AnnounceQueued(name, key)
+end
+
+local function CmdLead(name, key)
+  if not (session and session.members[key]) or not InMyGroup(name) then
+    Whisper(name, "You need to be in my group first. Type !farm.")
+    return
+  end
+  if Call("Promote " .. name, PromoteFn, Ambiguate(name, "none")) then
+    Whisper(name, "You're leader now. Leaving the group. Happy farming!")
+    C_Timer.After(1, function() EndSession("leader given to " .. name) end)
+  end
+end
+
+local function CmdCancel(name, key)
+  local pos = QueuePosition(key)
+  if pos then
+    table.remove(queue, pos)
+    Whisper(name, "You've left the line.")
+    return
+  end
+  if session and session.members[key] then
+    for _, m in pairs(session.members) do
+      if Key(m.name) ~= key then Whisper(m.name, "Session cancelled by " .. name .. ".") end
+    end
+    Whisper(name, "Session cancelled.")
+    EndSession("cancelled by " .. name)
+    return
+  end
+  Whisper(name, "You're not in line or in my group.")
+end
+
+local function CmdHelp(name)
+  Whisper(name, "Type !farm on your main and accept the invite, then !farm on your alt. "
+    .. "Then type !lead and I'll make you leader and leave. Use !farm <code> on both "
+    .. "characters to make sure nobody else joins. !cancel to stop.")
+end
+
+local function HandleChat(text, sender, source)
+  if not db.enabled then return end
+  if IsSecret(text) or IsSecret(sender) or not text or not sender then return end
+
+  local cmd, arg = text:lower():match("^%s*!(%a+)%s*(%S*)")
+  if not cmd then return end
+  if cmd ~= "farm" and cmd ~= "lead" and cmd ~= "cancel" and cmd ~= "help" then return end
+
+  local key = Key(sender)
+  if key == Key(UnitName("player")) then return end
+
+  -- Who may use it: guild chat is guild by definition; party chat only from
+  -- session members; whispers from guild members unless opened up.
+  if source == "party" then
+    if not (session and session.members[key]) then return end
+  elseif source == "whisper" and not db.allowNonGuild and not IsGuildMember(sender) then
+    Log("Ignored !" .. cmd .. " from " .. sender .. " (not in guild)")
+    return
+  end
+
+  -- Ignore rapid repeats of the same command from one player.
+  local now = GetTime()
+  local stamp = key .. cmd
+  if lastSeen[stamp] and now - lastSeen[stamp] < 3 then return end
+  lastSeen[stamp] = now
+
+  local code = arg ~= "" and arg:sub(1, 12) or nil
+  if cmd == "farm" then
+    CmdFarm(sender, key, code)
+  elseif cmd == "lead" then
+    CmdLead(sender, key)
+  elseif cmd == "cancel" then
+    CmdCancel(sender, key)
+  else
+    CmdHelp(sender)
+  end
+end
+
+------------------------------------------------------------------------
+-- Invite results and housekeeping
+------------------------------------------------------------------------
+
+local function InviteFailed(shortName, reason)
+  if not session then return end
+  local key = shortName:lower()
+  local member = session.members[key]
+  if not member then return end
+  RemoveFromSession(key)
+  if reason == "inGroup" then
+    Whisper(member.name, "You're already in a group. Leave it and type !farm again.")
+  elseif reason == "declined" then
+    Whisper(member.name, "Invite declined. Type !farm if you want another.")
+  elseif reason == "timeout" then
+    Whisper(member.name, "Your invite timed out. Type !farm to try again.")
+  end
+  Log("Invite to " .. member.name .. " failed (" .. reason .. ")")
+  if MemberCount() == 0 then
+    EndSession("nobody left in the session")
+  else
+    FillFromQueue()
+  end
+end
+
+local function OnSystemMessage(msg)
+  if not session or IsSecret(msg) then return end
+  for _, f in ipairs(SYSTEM_FAILS) do
+    local who = f.pattern and msg:match(f.pattern)
+    if who then
+      InviteFailed(Ambiguate(who, "none"), f.reason)
+      return
+    end
+  end
+  local joined = JOINED_PATTERN and msg:match(JOINED_PATTERN)
+  if joined then
+    local m = session.members[Ambiguate(joined, "none"):lower()]
+    if m then m.joined = true end
+  end
+end
+
+local function OnRosterUpdate()
+  if not session or busyLeaving then return end
+  -- If everyone who had joined has left again, the session is over.
+  local anyJoined, anyHere = false, false
+  for _, m in pairs(session.members) do
+    if m.joined then
+      anyJoined = true
+      if InMyGroup(m.name) then anyHere = true end
+    end
+  end
+  if anyJoined and not anyHere then
+    EndSession("players left the group")
+  end
+end
+
+local function Tick()
+  if busyLeaving then return end
+  if not session then
+    StartNext() -- picks up the line if the helper was busy earlier
+    return
+  end
+  local now = GetTime()
+  for key, m in pairs(session.members) do
+    if not m.joined and InMyGroup(m.name) then m.joined = true end
+    if not m.joined and now - m.invitedAt > db.inviteTimeout then
+      InviteFailed(key, "timeout")
+      if not session then return end
+    end
+  end
+  if session and now - session.startedAt > db.sessionTimeout then
+    for _, m in pairs(session.members) do
+      Whisper(m.name, "Time's up for this group. Type !farm to start again.")
+    end
+    EndSession("timed out")
+  end
+end
+
+------------------------------------------------------------------------
+-- Events
+------------------------------------------------------------------------
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("CHAT_MSG_WHISPER")
+frame:RegisterEvent("CHAT_MSG_GUILD")
+frame:RegisterEvent("CHAT_MSG_PARTY")
+frame:RegisterEvent("CHAT_MSG_PARTY_LEADER")
+frame:RegisterEvent("CHAT_MSG_SYSTEM")
+frame:RegisterEvent("GROUP_ROSTER_UPDATE")
+
+frame:SetScript("OnEvent", function(_, event, arg1, arg2)
+  if event == "ADDON_LOADED" then
+    if arg1 ~= ADDON then return end
+    FarmResetDB = FarmResetDB or {}
+    for k, v in pairs(DEFAULTS) do
+      if FarmResetDB[k] == nil then FarmResetDB[k] = v end
+    end
+    db = FarmResetDB
+    return
+  end
+  if not db then return end
+
+  local ok, err = pcall(function()
+    if event == "PLAYER_LOGIN" then
+      if IsInGuild() and C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() end
+      C_Timer.NewTicker(5, Tick)
+      Print("loaded (" .. (db.enabled and "on" or "off") .. "). Type /farmreset for options.")
+    elseif event == "CHAT_MSG_WHISPER" then
+      HandleChat(arg1, arg2, "whisper")
+    elseif event == "CHAT_MSG_GUILD" then
+      HandleChat(arg1, arg2, "guild")
+    elseif event == "CHAT_MSG_PARTY" or event == "CHAT_MSG_PARTY_LEADER" then
+      HandleChat(arg1, arg2, "party")
+    elseif event == "CHAT_MSG_SYSTEM" then
+      OnSystemMessage(arg1)
+    elseif event == "GROUP_ROSTER_UPDATE" then
+      OnRosterUpdate()
+    end
+  end)
   if not ok then Print("error: " .. tostring(err)) end
 end)
 
-SLASH_FARMRESET1 = "/farmreset"
-SlashCmdList.FARMRESET = function(arg)
-  arg = (arg or ""):lower():match("^%s*(%S*)")
-  if arg == "on" then
-    enabled = true
-    Print("enabled")
-  elseif arg == "off" then
-    enabled = false
-    Print("disabled")
-  elseif arg == "check" then
-    Print("InviteUnit: " .. (InviteFn and "found" or "MISSING"))
-    Print("PromoteToLeader: " .. (PromoteFn and "found" or "MISSING"))
-    Print("LeaveParty: " .. (LeaveFn and "found" or "MISSING"))
-    Print("In guild: " .. tostring(IsInGuild()) .. ", roster size: " .. tostring(GetNumGuildMembers()))
+------------------------------------------------------------------------
+-- Slash commands
+------------------------------------------------------------------------
+
+local function OnOff(v) return v and "on" or "off" end
+
+local function ShowStatus()
+  Print("helper is " .. OnOff(db.enabled)
+    .. ", guild only " .. OnOff(not db.allowNonGuild)
+    .. ", group size " .. db.groupSize
+    .. ", invite timeout " .. db.inviteTimeout .. "s"
+    .. ", session timeout " .. db.sessionTimeout .. "s")
+  if session then
+    local names = {}
+    for _, m in pairs(session.members) do
+      table.insert(names, m.name .. (m.joined and "" or " (invited)"))
+    end
+    Print("current group" .. (session.code and (" [code " .. session.code .. "]") or "") .. ": " .. table.concat(names, ", "))
   else
-    Print("status: " .. (enabled and "on" or "off"))
-    Print("/farmreset on | off | check")
+    Print("no active group")
+  end
+  if #queue > 0 then
+    local names = {}
+    for i, e in ipairs(queue) do names[i] = i .. ". " .. e.name .. (e.code and (" [" .. e.code .. "]") or "") end
+    Print("line: " .. table.concat(names, ", "))
+  end
+end
+
+SLASH_FARMRESET1 = "/farmreset"
+SLASH_FARMRESET2 = "/fr"
+SlashCmdList.FARMRESET = function(input)
+  local cmd, rest = (input or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
+  local num = tonumber(rest)
+  if cmd == "on" then
+    db.enabled = true
+    Print("on")
+    StartNext()
+  elseif cmd == "off" then
+    db.enabled = false
+    Print("off. The current group and line are kept; use /farmreset clear to drop them.")
+  elseif cmd == "guildonly" and (rest == "on" or rest == "off") then
+    db.allowNonGuild = rest == "off"
+    Print("guild only " .. OnOff(not db.allowNonGuild))
+  elseif cmd == "size" and num and num >= 1 and num <= 4 then
+    db.groupSize = math.floor(num)
+    Print("group size " .. db.groupSize)
+  elseif cmd == "invitetimeout" and num and num >= 30 then
+    db.inviteTimeout = num
+    Print("invite timeout " .. num .. "s")
+  elseif cmd == "timeout" and num and num >= 60 then
+    db.sessionTimeout = num
+    Print("session timeout " .. num .. "s")
+  elseif cmd == "verbose" and (rest == "on" or rest == "off") then
+    db.verbose = rest == "on"
+    Print("verbose " .. rest)
+  elseif cmd == "clear" then
+    wipe(queue)
+    if session then EndSession("cleared by you") end
+    Print("cleared the group and the line")
+  elseif cmd == "check" then
+    Print("InviteUnit " .. (InviteFn and "found" or "MISSING")
+      .. ", PromoteToLeader " .. (PromoteFn and "found" or "MISSING")
+      .. ", LeaveParty " .. (LeaveFn and "found" or "MISSING")
+      .. ", guild roster " .. GetNumGuildMembers())
+  elseif cmd == "status" or cmd == "" then
+    ShowStatus()
+    if cmd == "" then
+      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | verbose on|off | check")
+    end
+  else
+    Print("unknown option. Type /farmreset for the list.")
   end
 end

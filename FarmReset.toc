@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Farm Reset
-## Notes: Auto-invites a player and their alt into one group, hands over lead, then leaves.
+## Notes: Auto-invites a guild member and their alt into one group, hands over lead, then leaves.
 ## Author: Shep
 ## Version: @project-version@
 ## SavedVariables: FarmResetDB
