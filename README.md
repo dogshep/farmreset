@@ -1,3 +1,5 @@
+<img src="media/logo-400.png" width="160" alt="Farm Reset logo">
+
 # Farm Reset
 
 A WoW: Forever addon for a helper character that sets up farming groups for guild members.

@@ -1,0 +1,4 @@
+package-as: FarmReset
+
+ignore:
+  - media

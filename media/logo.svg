@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#2f5a3a"/><stop offset="1" stop-color="#11231a"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe08a"/><stop offset="1" stop-color="#d99a2b"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="384" height="384" rx="56" fill="url(#bg)" stroke="#d99a2b" stroke-width="8"/>
+  <!-- reset arrow ring -->
+  <g fill="none" stroke="url(#gold)" stroke-width="20" stroke-linecap="round">
+    <path d="M 310.3 219.4 A 112 112 0 1 1 275 125"/>
+  </g>
+  <polygon points="303,149 297,99 255,141" fill="#ffd36b" stroke="#ffd36b" stroke-width="4" stroke-linejoin="round"/>
+  <!-- wheat stalk -->
+  <g transform="translate(200 200)">
+    <line x1="0" y1="80" x2="0" y2="-70" stroke="#ffd36b" stroke-width="8" stroke-linecap="round"/>
+    <g fill="url(#gold)">
+      <ellipse cx="0" cy="-82" rx="11" ry="20"/>
+      <ellipse cx="-17" cy="-50" rx="10" ry="20" transform="rotate(-30 -17 -50)"/>
+      <ellipse cx="17" cy="-50" rx="10" ry="20" transform="rotate(30 17 -50)"/>
+      <ellipse cx="-17" cy="-18" rx="10" ry="20" transform="rotate(-30 -17 -18)"/>
+      <ellipse cx="17" cy="-18" rx="10" ry="20" transform="rotate(30 17 -18)"/>
+      <ellipse cx="-17" cy="14" rx="10" ry="20" transform="rotate(-30 -17 14)"/>
+      <ellipse cx="17" cy="14" rx="10" ry="20" transform="rotate(30 17 14)"/>
+    </g>
+  </g>
+  <text x="200" y="362" text-anchor="middle" font-family="Georgia, 'DejaVu Serif', serif" font-weight="bold" font-size="40" letter-spacing="3" fill="#ffe08a" stroke="#11231a" stroke-width="2" paint-order="stroke">FARM RESET</text>
+</svg>
