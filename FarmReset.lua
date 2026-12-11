@@ -244,6 +244,20 @@ local function CmdLead(name, key)
     Whisper(name, "You need to be in my group first. Type !farm.")
     return
   end
+  -- Don't hand over until the whole group is in, or the group would fall
+  -- apart when the helper leaves.
+  local joined = 0
+  for _, m in pairs(session.members) do
+    if not m.joined and InMyGroup(m.name) then m.joined = true end
+    if m.joined then joined = joined + 1 end
+  end
+  if joined < db.groupSize then
+    Whisper(name, "Not yet: " .. joined .. " of " .. db.groupSize
+      .. " characters are in the group. Type !farm from your alt"
+      .. (session.code and (" with code " .. session.code) or "")
+      .. " and accept the invite, then !lead.")
+    return
+  end
   if Call("Promote " .. name, PromoteFn, Ambiguate(name, "none")) then
     Whisper(name, "You're leader now. Leaving the group. Happy farming!")
     C_Timer.After(1, function() EndSession("leader given to " .. name) end)
@@ -289,7 +303,8 @@ local function HandleChat(text, sender, source)
   -- session members; whispers from guild members unless opened up.
   if source == "party" then
     if not (session and session.members[key]) then return end
-  elseif source == "whisper" and not db.allowNonGuild and not IsGuildMember(sender) then
+  elseif source == "whisper" and not db.allowNonGuild
+      and not (session and session.members[key]) and not IsGuildMember(sender) then
     Log("Ignored !" .. cmd .. " from " .. sender .. " (not in guild)")
     return
   end
