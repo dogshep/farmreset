@@ -29,8 +29,16 @@ If the helper is already busy, later requests wait in line and get a whisper whe
 - `size 1-4`: characters per group, helper not counted (default 2)
 - `timeout <seconds>`: time from the first invite until `!lead` (default 300)
 - `invitetimeout <seconds>`: time to accept an invite (default 90)
+- `cooldown <seconds>`: minimum time between commands from one player (default 5)
+- `spamlimit <n>`: commands a minute before a player is ignored (default 6)
+- `mutetime <seconds>`: how long a spamming player is ignored (default 300)
+- `unmute`: stop ignoring everyone
 - `verbose on|off`: show activity in the helper's chat
 - `check`: confirm the game functions the addon needs are available
+
+## Anti-spam
+
+The helper never sends the same whisper to someone twice within a minute, and sends nobody more than 4 whispers a minute. Players get a short cooldown between commands and are ignored for a while if they keep spamming.
 
 ## Install
 

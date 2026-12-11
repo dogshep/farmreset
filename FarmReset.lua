@@ -19,12 +19,18 @@ local DEFAULTS = {
   inviteTimeout = 90,    -- seconds to accept an invite
   sessionTimeout = 300,  -- seconds from session start until !lead
   verbose = true,        -- print activity in the helper's chat
+  cooldown = 5,          -- seconds between commands from one player
+  spamLimit = 6,         -- commands per minute before a player is muted
+  muteTime = 300,        -- seconds a spamming player is ignored
 }
 
 local db
 local session -- { code, members = {key = {name, joined, invitedAt}}, count, startedAt }
 local queue = {} -- array of { name, key, code }
-local lastSeen = {} -- key -> time, simple rate limit
+local lastCmd = {}   -- key -> time of last accepted command
+local recentCmds = {} -- key -> list of command times in the last minute
+local mutedUntil = {} -- key -> time a spamming player is ignored until
+local sentLog = {}   -- key -> list of { time, msg } whispers sent to them
 local busyLeaving = false
 
 ------------------------------------------------------------------------
@@ -51,7 +57,22 @@ local function Key(name)
   return Ambiguate(name, "none"):lower()
 end
 
+-- Outgoing limits: never repeat the same whisper to someone within a minute,
+-- and never send anyone more than 4 whispers a minute.
 local function Whisper(target, msg)
+  local key = Ambiguate(target, "none"):lower()
+  local now = GetTime()
+  local list = sentLog[key] or {}
+  local kept = {}
+  for _, e in ipairs(list) do
+    if now - e.time < 60 then table.insert(kept, e) end
+  end
+  sentLog[key] = kept
+  if #kept >= 4 then return end
+  for _, e in ipairs(kept) do
+    if e.msg == msg then return end
+  end
+  table.insert(kept, { time = now, msg = msg })
   pcall(SendChatMessage, "[Farm Reset] " .. msg, "WHISPER", nil, target)
 end
 
@@ -273,11 +294,26 @@ local function HandleChat(text, sender, source)
     return
   end
 
-  -- Ignore rapid repeats of the same command from one player.
+  -- Incoming limits: a short cooldown between commands, and a mute for
+  -- players who keep sending them.
   local now = GetTime()
-  local stamp = key .. cmd
-  if lastSeen[stamp] and now - lastSeen[stamp] < 3 then return end
-  lastSeen[stamp] = now
+  if mutedUntil[key] and now < mutedUntil[key] then return end
+  if lastCmd[key] and now - lastCmd[key] < db.cooldown then return end
+  local times = {}
+  for _, at in ipairs(recentCmds[key] or {}) do
+    if now - at < 60 then table.insert(times, at) end
+  end
+  table.insert(times, now)
+  recentCmds[key] = times
+  if #times > db.spamLimit then
+    mutedUntil[key] = now + db.muteTime
+    recentCmds[key] = nil
+    Whisper(sender, "Too many requests. I'll ignore you for "
+      .. math.floor(db.muteTime / 60) .. " minutes.")
+    Log("Muted " .. sender .. " for spamming")
+    return
+  end
+  lastCmd[key] = now
 
   local code = arg ~= "" and arg:sub(1, 12) or nil
   if cmd == "farm" then
@@ -426,7 +462,8 @@ local function ShowStatus()
     .. ", guild only " .. OnOff(not db.allowNonGuild)
     .. ", group size " .. db.groupSize
     .. ", invite timeout " .. db.inviteTimeout .. "s"
-    .. ", session timeout " .. db.sessionTimeout .. "s")
+    .. ", session timeout " .. db.sessionTimeout .. "s"
+    .. ", cooldown " .. db.cooldown .. "s, spam limit " .. db.spamLimit .. "/min")
   if session then
     local names = {}
     for _, m in pairs(session.members) do
@@ -467,6 +504,18 @@ SlashCmdList.FARMRESET = function(input)
   elseif cmd == "timeout" and num and num >= 60 then
     db.sessionTimeout = num
     Print("session timeout " .. num .. "s")
+  elseif cmd == "cooldown" and num and num >= 0 then
+    db.cooldown = num
+    Print("command cooldown " .. num .. "s")
+  elseif cmd == "spamlimit" and num and num >= 2 then
+    db.spamLimit = math.floor(num)
+    Print("spam limit " .. db.spamLimit .. " commands a minute")
+  elseif cmd == "mutetime" and num and num >= 0 then
+    db.muteTime = num
+    Print("spammers ignored for " .. num .. "s")
+  elseif cmd == "unmute" then
+    wipe(mutedUntil)
+    Print("unmuted everyone")
   elseif cmd == "verbose" and (rest == "on" or rest == "off") then
     db.verbose = rest == "on"
     Print("verbose " .. rest)
@@ -482,7 +531,7 @@ SlashCmdList.FARMRESET = function(input)
   elseif cmd == "status" or cmd == "" then
     ShowStatus()
     if cmd == "" then
-      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | verbose on|off | check")
+      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | cooldown <sec> | spamlimit <n> | mutetime <sec> | unmute | verbose on|off | check")
     end
   else
     Print("unknown option. Type /farmreset for the list.")
