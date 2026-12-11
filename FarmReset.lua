@@ -19,6 +19,7 @@ local DEFAULTS = {
   inviteTimeout = 90,    -- seconds to accept an invite
   sessionTimeout = 300,  -- seconds from session start until !lead
   verbose = true,        -- print activity in the helper's chat
+  coordinate = true,     -- share guild chat requests with other helpers
   cooldown = 5,          -- seconds between commands from one player
   spamLimit = 6,         -- commands per minute before a player is muted
   muteTime = 300,        -- seconds a spamming player is ignored
@@ -32,6 +33,14 @@ local recentCmds = {} -- key -> list of command times in the last minute
 local mutedUntil = {} -- key -> time a spamming player is ignored until
 local sentLog = {}   -- key -> list of { time, msg } whispers sent to them
 local busyLeaving = false
+
+-- Several guildies may run Farm Reset. For guild chat commands the helpers
+-- send hidden guild addon messages ("claims") and only the best placed one
+-- answers. Whispers and party chat reach one helper only, so need no vote.
+local COMM_PREFIX = "FarmReset"
+local CLAIM_WINDOW = 1.0 -- seconds to collect claims before deciding
+local pendingVotes = {}  -- voteKey -> { claims = { helperKey = score }, run = fn }
+local knownHelpers = {}  -- helperKey -> last time seen
 
 ------------------------------------------------------------------------
 -- Helpers
@@ -129,6 +138,7 @@ local JOINED_PATTERN = ToPattern(ERR_JOINED_GROUP_S)
 ------------------------------------------------------------------------
 
 local StartNext -- forward declaration
+local IsLeadHelper, ClaimScore, StartVote -- defined with the coordination code
 
 local function MemberCount()
   return session and session.count or 0
@@ -288,6 +298,93 @@ local function CmdHelp(name)
     .. "characters to make sure nobody else joins. !cancel to stop.")
 end
 
+------------------------------------------------------------------------
+-- Coordination between helpers
+------------------------------------------------------------------------
+
+local function MyKey()
+  return Key(UnitName("player"))
+end
+
+local function SendComm(msg)
+  if C_ChatInfo and C_ChatInfo.SendAddonMessage and IsInGuild() then
+    pcall(C_ChatInfo.SendAddonMessage, COMM_PREFIX, msg, "GUILD")
+  end
+end
+
+-- Helpers seen in the last 30 minutes, including this one.
+IsLeadHelper = function()
+  local me, now = MyKey(), GetTime()
+  for k, at in pairs(knownHelpers) do
+    if now - at < 1800 and k < me then return false end
+  end
+  return true
+end
+
+-- Lower is better. nil means "don't answer at all".
+ClaimScore = function(cmd, key, code)
+  local mine = (session and session.members[key]) or QueuePosition(key)
+  if mine then return 0 end -- it's my player: always mine
+  if cmd == "lead" or cmd == "cancel" then
+    return 90 -- not mine; answer only if no helper owns them
+  end
+  if cmd == "help" then return 10 end
+  -- !farm
+  if not session and IsInGroup() and not busyLeaving then
+    return 80 -- busy in another group; answer only if nobody else can
+  end
+  if session and session.code == code and MemberCount() < db.groupSize then
+    return 1 -- waiting for exactly this alt
+  end
+  if not session and not busyLeaving then return 2 end -- free
+  return 20 + #queue -- would have to queue them
+end
+
+local function Winner(claims)
+  local bestKey, bestScore
+  for k, score in pairs(claims) do
+    if not bestScore or score < bestScore or (score == bestScore and k < bestKey) then
+      bestKey, bestScore = k, score
+    end
+  end
+  return bestKey
+end
+
+local function GetVote(voteKey)
+  local vote = pendingVotes[voteKey]
+  if not vote then
+    vote = { claims = {} }
+    pendingVotes[voteKey] = vote
+    C_Timer.After(CLAIM_WINDOW, function()
+      pendingVotes[voteKey] = nil
+      if vote.run and Winner(vote.claims) == MyKey() then
+        local ok, err = pcall(vote.run)
+        if not ok then Print("error: " .. tostring(err)) end
+      end
+    end)
+  end
+  return vote
+end
+
+StartVote = function(voteKey, score, run)
+  local vote = GetVote(voteKey)
+  vote.run = run
+  vote.claims[MyKey()] = score
+  SendComm("C|" .. score .. "|" .. voteKey)
+end
+
+local function OnAddonMessage(prefix, msg, channel, sender)
+  if prefix ~= COMM_PREFIX or channel ~= "GUILD" then return end
+  if IsSecret(msg) or IsSecret(sender) then return end
+  local helper = Key(sender)
+  if helper == MyKey() then return end
+  knownHelpers[helper] = GetTime()
+  local score, voteKey = msg:match("^C|(%d+)|(.+)$")
+  if score then
+    GetVote(voteKey).claims[helper] = tonumber(score)
+  end
+end
+
 local function HandleChat(text, sender, source)
   if not db.enabled then return end
   if IsSecret(text) or IsSecret(sender) or not text or not sender then return end
@@ -323,22 +420,32 @@ local function HandleChat(text, sender, source)
   if #times > db.spamLimit then
     mutedUntil[key] = now + db.muteTime
     recentCmds[key] = nil
-    Whisper(sender, "Too many requests. I'll ignore you for "
-      .. math.floor(db.muteTime / 60) .. " minutes.")
+    if source ~= "guild" or IsLeadHelper() then
+      Whisper(sender, "Too many requests. I'll ignore you for "
+        .. math.floor(db.muteTime / 60) .. " minutes.")
+    end
     Log("Muted " .. sender .. " for spamming")
     return
   end
   lastCmd[key] = now
 
   local code = arg ~= "" and arg:sub(1, 12) or nil
-  if cmd == "farm" then
-    CmdFarm(sender, key, code)
-  elseif cmd == "lead" then
-    CmdLead(sender, key)
-  elseif cmd == "cancel" then
-    CmdCancel(sender, key)
+  local function run()
+    if cmd == "farm" then
+      CmdFarm(sender, key, code)
+    elseif cmd == "lead" then
+      CmdLead(sender, key)
+    elseif cmd == "cancel" then
+      CmdCancel(sender, key)
+    else
+      CmdHelp(sender)
+    end
+  end
+
+  if source == "guild" and db.coordinate then
+    StartVote(key .. ":" .. cmd .. ":" .. (code or ""), ClaimScore(cmd, key, code), run)
   else
-    CmdHelp(sender)
+    run()
   end
 end
 
@@ -433,8 +540,9 @@ frame:RegisterEvent("CHAT_MSG_PARTY")
 frame:RegisterEvent("CHAT_MSG_PARTY_LEADER")
 frame:RegisterEvent("CHAT_MSG_SYSTEM")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
+frame:RegisterEvent("CHAT_MSG_ADDON")
 
-frame:SetScript("OnEvent", function(_, event, arg1, arg2)
+frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
   if event == "ADDON_LOADED" then
     if arg1 ~= ADDON then return end
     FarmResetDB = FarmResetDB or {}
@@ -450,6 +558,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
     if event == "PLAYER_LOGIN" then
       if IsInGuild() and C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() end
       C_Timer.NewTicker(5, Tick)
+      if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+        C_ChatInfo.RegisterAddonMessagePrefix(COMM_PREFIX)
+      end
       Print("loaded (" .. (db.enabled and "on" or "off") .. "). Type /farmreset for options.")
     elseif event == "CHAT_MSG_WHISPER" then
       HandleChat(arg1, arg2, "whisper")
@@ -461,6 +572,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
       OnSystemMessage(arg1)
     elseif event == "GROUP_ROSTER_UPDATE" then
       OnRosterUpdate()
+    elseif event == "CHAT_MSG_ADDON" then
+      OnAddonMessage(arg1, arg2, arg3, arg4)
     end
   end)
   if not ok then Print("error: " .. tostring(err)) end
@@ -488,6 +601,11 @@ local function ShowStatus()
   else
     Print("no active group")
   end
+  local others = {}
+  for k, at in pairs(knownHelpers) do
+    if GetTime() - at < 1800 then table.insert(others, k) end
+  end
+  Print("other helpers seen recently: " .. (#others > 0 and table.concat(others, ", ") or "none"))
   if #queue > 0 then
     local names = {}
     for i, e in ipairs(queue) do names[i] = i .. ". " .. e.name .. (e.code and (" [" .. e.code .. "]") or "") end
@@ -531,6 +649,9 @@ SlashCmdList.FARMRESET = function(input)
   elseif cmd == "unmute" then
     wipe(mutedUntil)
     Print("unmuted everyone")
+  elseif cmd == "coordinate" and (rest == "on" or rest == "off") then
+    db.coordinate = rest == "on"
+    Print("sharing guild requests with other helpers " .. rest)
   elseif cmd == "verbose" and (rest == "on" or rest == "off") then
     db.verbose = rest == "on"
     Print("verbose " .. rest)
@@ -546,7 +667,7 @@ SlashCmdList.FARMRESET = function(input)
   elseif cmd == "status" or cmd == "" then
     ShowStatus()
     if cmd == "" then
-      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | cooldown <sec> | spamlimit <n> | mutetime <sec> | unmute | verbose on|off | check")
+      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | cooldown <sec> | spamlimit <n> | mutetime <sec> | unmute | coordinate on|off | verbose on|off | check")
     end
   else
     Print("unknown option. Type /farmreset for the list.")

@@ -33,8 +33,13 @@ If the helper is already busy, later requests wait in line and get a whisper whe
 - `spamlimit <n>`: commands a minute before a player is ignored (default 6)
 - `mutetime <seconds>`: how long a spamming player is ignored (default 300)
 - `unmute`: stop ignoring everyone
+- `coordinate on|off`: share guild chat requests with other helpers so only one answers (default on)
 - `verbose on|off`: show activity in the helper's chat
 - `check`: confirm the game functions the addon needs are available
+
+## Several helpers in one guild
+
+If more than one guild member runs Farm Reset, the helpers quietly agree over hidden guild addon messages on who answers each guild chat request. Only one of them invites or whispers. The helper already holding a player answers that player. Otherwise a helper waiting for an alt goes first, then a free helper, then the one with the shortest line. Whispers go only to the helper you whispered. Every helper needs this version for it to work.
 
 ## Anti-spam
 
