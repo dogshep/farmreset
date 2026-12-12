@@ -56,7 +56,7 @@ These are typed on the helper character. `/farmreset` and `/fr` both work.
 | `/fr mutetime <seconds>` | How long a spamming player is ignored. | 300 |
 | `/fr unmute` | Stop ignoring everyone who was muted for spam. | |
 | `/fr coordinate on` or `off` | Share guild chat requests with other helpers so only one answers. | on |
-| `/fr verbose on` or `off` | Show what the helper is doing in its own chat window. | on |
+| `/fr debug on` or `off` | Show what the helper is doing in its own chat window. Off keeps the helper quiet apart from errors and replies to your own `/fr` commands. | off |
 | `/fr check` | Check that the game functions the addon needs are available. | |
 
 Settings are saved between sessions.

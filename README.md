@@ -36,7 +36,7 @@ If the helper is already busy, later requests wait in line and get a whisper whe
 - `mutetime <seconds>`: how long a spamming player is ignored (default 300)
 - `unmute`: stop ignoring everyone
 - `coordinate on|off`: share guild chat requests with other helpers so only one answers (default on)
-- `verbose on|off`: show activity in the helper's chat
+- `debug on|off`: show what the helper is doing in its own chat (default off, so the helper stays quiet)
 - `check`: confirm the game functions the addon needs are available
 
 ## Several helpers in one guild

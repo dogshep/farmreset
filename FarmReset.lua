@@ -18,7 +18,7 @@ local DEFAULTS = {
   groupSize = 2,         -- characters per session, helper not counted
   inviteTimeout = 90,    -- seconds to accept an invite
   sessionTimeout = 300,  -- seconds from session start until !lead
-  verbose = true,        -- print activity in the helper's chat
+  debug = false,         -- print activity in the helper's chat
   coordinate = true,     -- share guild chat requests with other helpers
   cooldown = 5,          -- seconds between commands from one player
   spamLimit = 6,         -- commands per minute before a player is muted
@@ -56,7 +56,7 @@ local function Print(msg)
 end
 
 local function Log(msg)
-  if db and db.verbose then Print(msg) end
+  if db and db.debug then Print(msg) end
 end
 
 local function IsSecret(v)
@@ -648,6 +648,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
     for k, v in pairs(DEFAULTS) do
       if FarmResetDB[k] == nil then FarmResetDB[k] = v end
     end
+    FarmResetDB.verbose = nil -- replaced by debug (off by default)
     db = FarmResetDB
     return
   end
@@ -678,7 +679,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
       if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
         C_ChatInfo.RegisterAddonMessagePrefix(COMM_PREFIX)
       end
-      Print("loaded (" .. (db.enabled and "on" or "off") .. "). Type /farmreset for options.")
+      Log("loaded (" .. (db.enabled and "on" or "off") .. "). Type /farmreset for options.")
     elseif event == "CHAT_MSG_WHISPER" then
       HandleChat(arg1, arg2, "whisper", senderGuid)
     elseif event == "CHAT_MSG_BN_WHISPER" then
@@ -772,9 +773,9 @@ SlashCmdList.FARMRESET = function(input)
   elseif cmd == "coordinate" and (rest == "on" or rest == "off") then
     db.coordinate = rest == "on"
     Print("sharing guild requests with other helpers " .. rest)
-  elseif cmd == "verbose" and (rest == "on" or rest == "off") then
-    db.verbose = rest == "on"
-    Print("verbose " .. rest)
+  elseif (cmd == "debug" or cmd == "verbose") and (rest == "on" or rest == "off") then
+    db.debug = rest == "on"
+    Print("debug messages " .. rest)
   elseif cmd == "clear" then
     wipe(queue)
     if session then EndSession("cleared by you") end
@@ -787,7 +788,7 @@ SlashCmdList.FARMRESET = function(input)
   elseif cmd == "status" or cmd == "" then
     ShowStatus()
     if cmd == "" then
-      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | cooldown <sec> | spamlimit <n> | mutetime <sec> | unmute | coordinate on|off | verbose on|off | check")
+      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | cooldown <sec> | spamlimit <n> | mutetime <sec> | unmute | coordinate on|off | debug on|off | check")
     end
   else
     Print("unknown option. Type /farmreset for the list.")
