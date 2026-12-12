@@ -249,29 +249,76 @@ local function CmdFarm(name, key, code)
   AnnounceQueued(name, key)
 end
 
+-- Find the party unit token ("party1".."party4") for a player name, so we
+-- can promote by unit and avoid any name or realm format mismatch.
+local function FindGroupUnit(name)
+  local want = Key(name)
+  for i = 1, 4 do
+    local unit = "party" .. i
+    local n, realm = UnitName(unit)
+    if n and not IsSecret(n) then
+      local full = (realm and realm ~= "") and (n .. "-" .. realm) or n
+      if Key(full) == want or n:lower() == want then return unit end
+    end
+  end
+end
+
+local function OthersInGroup()
+  return math.max(0, (GetNumGroupMembers() or 0) - 1)
+end
+
 local function CmdLead(name, key)
-  if not (session and session.members[key]) or not InMyGroup(name) then
+  -- Anyone in the helper's group may take lead, even if they were invited by
+  -- hand rather than through !farm.
+  local unit = FindGroupUnit(name)
+  if not unit and not InMyGroup(name) then
     Whisper(name, "You need to be in my group first. Type !farm.")
+    Log("!lead from " .. name .. " refused: not in my group")
+    return
+  end
+  if not UnitIsGroupLeader("player") then
+    Whisper(name, "I'm not the group leader, so I can't pass lead.")
+    Log("!lead from " .. name .. " refused: helper is not leader")
     return
   end
   -- Don't hand over until the whole group is in, or the group would fall
   -- apart when the helper leaves.
-  local joined = 0
-  for _, m in pairs(session.members) do
-    if not m.joined and InMyGroup(m.name) then m.joined = true end
-    if m.joined then joined = joined + 1 end
-  end
-  if joined < db.groupSize then
-    Whisper(name, "Not yet: " .. joined .. " of " .. db.groupSize
+  local others = OthersInGroup()
+  if others < db.groupSize then
+    Whisper(name, "Not yet: " .. others .. " of " .. db.groupSize
       .. " characters are in the group. Type !farm from your alt"
-      .. (session.code and (" with code " .. session.code) or "")
+      .. ((session and session.code) and (" with code " .. session.code) or "")
       .. " and accept the invite, then !lead.")
+    Log("!lead from " .. name .. " refused: only " .. others .. " in group")
     return
   end
-  if Call("Promote " .. name, PromoteFn, Ambiguate(name, "none")) then
-    Whisper(name, "You're leader now. Leaving the group. Happy farming!")
-    C_Timer.After(1, function() EndSession("leader given to " .. name) end)
+
+  local target = unit or Ambiguate(name, "none")
+  if not Call("Promote " .. name, PromoteFn, target) then return end
+
+  -- Only leave once the game confirms the new leader.
+  local tries = 0
+  local function confirm()
+    tries = tries + 1
+    if UnitIsGroupLeader(target) or not UnitIsGroupLeader("player") then
+      Whisper(name, "You're leader now. Leaving the group. Happy farming!")
+      Log("Leader given to " .. name)
+      if session then
+        EndSession("leader given to " .. name)
+      else
+        busyLeaving = true
+        Call("Leave group", LeaveFn)
+        C_Timer.After(2, function() busyLeaving = false; StartNext() end)
+      end
+    elseif tries < 3 then
+      Call("Promote " .. name .. " (retry)", PromoteFn, target)
+      C_Timer.After(1, confirm)
+    else
+      Whisper(name, "Sorry, the game didn't let me pass lead. Try !lead again.")
+      Print("Promote " .. name .. " did not take effect after 3 tries")
+    end
   end
+  C_Timer.After(1, confirm)
 end
 
 local function CmdCancel(name, key)
@@ -387,7 +434,11 @@ end
 
 local function HandleChat(text, sender, source)
   if not db.enabled then return end
-  if IsSecret(text) or IsSecret(sender) or not text or not sender then return end
+  if not text or not sender then return end
+  if IsSecret(text) or IsSecret(sender) then
+    Log("Ignored a " .. source .. " message the game marked as secret")
+    return
+  end
 
   local cmd, arg = text:lower():match("^%s*!(%a+)%s*(%S*)")
   if not cmd then return end
@@ -401,7 +452,8 @@ local function HandleChat(text, sender, source)
   if source == "party" then
     if not (session and session.members[key]) then return end
   elseif source == "whisper" and not db.allowNonGuild
-      and not (session and session.members[key]) and not IsGuildMember(sender) then
+      and not (session and session.members[key]) and not InMyGroup(sender)
+      and not IsGuildMember(sender) then
     Log("Ignored !" .. cmd .. " from " .. sender .. " (not in guild)")
     return
   end
@@ -409,8 +461,15 @@ local function HandleChat(text, sender, source)
   -- Incoming limits: a short cooldown between commands, and a mute for
   -- players who keep sending them.
   local now = GetTime()
-  if mutedUntil[key] and now < mutedUntil[key] then return end
-  if lastCmd[key] and now - lastCmd[key] < db.cooldown then return end
+  Log("Got !" .. cmd .. " by " .. source .. " from " .. sender)
+  if mutedUntil[key] and now < mutedUntil[key] then
+    Log("  ignored: " .. sender .. " is muted for spam")
+    return
+  end
+  if lastCmd[key] and now - lastCmd[key] < db.cooldown then
+    Log("  ignored: cooldown (" .. db.cooldown .. "s between commands)")
+    return
+  end
   local times = {}
   for _, at in ipairs(recentCmds[key] or {}) do
     if now - at < 60 then table.insert(times, at) end
@@ -531,10 +590,24 @@ end
 -- Events
 ------------------------------------------------------------------------
 
+-- Battle.net whispers name the account, not the character. Look up which
+-- character the friend is playing so the command works the same way.
+local function BNetCharacter(bnSenderID)
+  if not bnSenderID or not C_BattleNet or not C_BattleNet.GetAccountInfoByID then return nil end
+  local ok, info = pcall(C_BattleNet.GetAccountInfoByID, bnSenderID)
+  local game = ok and info and info.gameAccountInfo
+  if not game or not game.characterName or game.characterName == "" then return nil end
+  if game.realmName and game.realmName ~= "" then
+    return game.characterName .. "-" .. game.realmName:gsub("%s", "")
+  end
+  return game.characterName
+end
+
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("CHAT_MSG_WHISPER")
+frame:RegisterEvent("CHAT_MSG_BN_WHISPER")
 frame:RegisterEvent("CHAT_MSG_GUILD")
 frame:RegisterEvent("CHAT_MSG_PARTY")
 frame:RegisterEvent("CHAT_MSG_PARTY_LEADER")
@@ -542,7 +615,9 @@ frame:RegisterEvent("CHAT_MSG_SYSTEM")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("CHAT_MSG_ADDON")
 
-frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
+frame:SetScript("OnEvent", function(_, event, ...)
+  local arg1, arg2, arg3, arg4 = ...
+  local bnSenderID = select(13, ...)
   if event == "ADDON_LOADED" then
     if arg1 ~= ADDON then return end
     FarmResetDB = FarmResetDB or {}
@@ -564,6 +639,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
       Print("loaded (" .. (db.enabled and "on" or "off") .. "). Type /farmreset for options.")
     elseif event == "CHAT_MSG_WHISPER" then
       HandleChat(arg1, arg2, "whisper")
+    elseif event == "CHAT_MSG_BN_WHISPER" then
+      local char = BNetCharacter(bnSenderID)
+      if char then HandleChat(arg1, char, "whisper") end
     elseif event == "CHAT_MSG_GUILD" then
       HandleChat(arg1, arg2, "guild")
     elseif event == "CHAT_MSG_PARTY" or event == "CHAT_MSG_PARTY_LEADER" then
