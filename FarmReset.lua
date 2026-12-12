@@ -33,6 +33,7 @@ local recentCmds = {} -- key -> list of command times in the last minute
 local mutedUntil = {} -- key -> time a spamming player is ignored until
 local sentLog = {}   -- key -> list of { time, msg } whispers sent to them
 local busyLeaving = false
+local combatNoticeShown = false
 
 -- Several guildies may run Farm Reset. For guild chat commands the helpers
 -- send hidden guild addon messages ("claims") and only the best placed one
@@ -256,7 +257,7 @@ local function FindGroupUnit(name)
   for i = 1, 4 do
     local unit = "party" .. i
     local n, realm = UnitName(unit)
-    if n and not IsSecret(n) then
+    if not IsSecret(n) and n then
       local full = (realm and realm ~= "") and (n .. "-" .. realm) or n
       if Key(full) == want or n:lower() == want then return unit end
     end
@@ -434,11 +435,8 @@ end
 
 local function HandleChat(text, sender, source)
   if not db.enabled then return end
+  if IsSecret(text) or IsSecret(sender) then return end
   if not text or not sender then return end
-  if IsSecret(text) or IsSecret(sender) then
-    Log("Ignored a " .. source .. " message the game marked as secret")
-    return
-  end
 
   local cmd, arg = text:lower():match("^%s*!(%a+)%s*(%S*)")
   if not cmd then return end
@@ -614,6 +612,7 @@ frame:RegisterEvent("CHAT_MSG_PARTY_LEADER")
 frame:RegisterEvent("CHAT_MSG_SYSTEM")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("CHAT_MSG_ADDON")
+frame:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 frame:SetScript("OnEvent", function(_, event, ...)
   local arg1, arg2, arg3, arg4 = ...
@@ -628,6 +627,24 @@ frame:SetScript("OnEvent", function(_, event, ...)
     return
   end
   if not db then return end
+
+  -- In combat the game hides chat contents from addons (they arrive as
+  -- "secret" values that can't be read or compared). Skip those messages
+  -- quietly instead of erroring; players can repeat the command afterwards.
+  if event:find("^CHAT_MSG_") then
+    if (InCombatLockdown and InCombatLockdown()) or IsSecret(arg1) or IsSecret(arg2)
+        or IsSecret(arg4) then
+      if not combatNoticeShown then
+        combatNoticeShown = true
+        Log("In combat: chat can't be read by addons, so commands are ignored until combat ends.")
+      end
+      return
+    end
+  end
+  if event == "PLAYER_REGEN_ENABLED" then
+    combatNoticeShown = false
+    return
+  end
 
   local ok, err = pcall(function()
     if event == "PLAYER_LOGIN" then
