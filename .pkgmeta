@@ -1,5 +1,8 @@
 package-as: FarmReset
 
+manual-changelog: CHANGELOG.md
+
 ignore:
   - media
   - docs
+  - CHANGELOG.md

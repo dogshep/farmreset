@@ -1,0 +1,29 @@
+# Changelog
+
+## 1.0.4
+- The helper is now quiet by default. Activity messages (combat note, "Got !farm by guild…", invite and leader reports, login line) only show with `/fr debug on`.
+- Added `/fr debug on|off`. `/fr verbose` still works as another name for it.
+- Errors and replies to your own `/fr` commands still always show.
+
+## 1.0.3
+- Fixed: the addon answered commands typed by its own character when that character has a two-part name. It now recognises itself by character ID.
+- When the character is in a group it didn't set up and isn't leader, it stays silent instead of whispering "I'm not the group leader".
+
+## 1.0.2
+- Fixed: errors every time guild chat arrived during combat. The game hides chat from addons in combat, so those messages are now skipped quietly. Players can type the command again after combat.
+
+## 1.0.1
+- Fixed: whispering `!lead` didn't always make that player leader.
+- Leader is now passed by group slot, and the helper only leaves once the game confirms the new leader (it retries up to twice).
+- Anyone in the helper's group can take lead, including players invited by hand.
+- Battle.net whispers now work for commands.
+
+## 1.0.0
+- Initial release.
+- `!farm`, `!farm <code>`, `!lead`, `!cancel` and `!help` by guild chat, whisper or party chat.
+- Guild members only by default, with a line when the helper is busy.
+- Leader is only passed once both characters are in the group.
+- Invite and session timeouts.
+- Anti-spam limits on incoming commands and outgoing whispers.
+- Several helpers in one guild coordinate so only one answers each guild request.
+- `/farmreset` (or `/fr`) settings.
