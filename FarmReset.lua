@@ -38,6 +38,7 @@ local combatNoticeShown = false
 local pendingReset -- { name, key, token } while a !reset countdown runs
 local resetReportUntil = 0 -- forward reset results to the requester until then
 local resetRequester
+local resetUsedInGroup = false -- someone used !reset in the current group
 
 -- Several guildies may run Farm Reset. For guild chat commands the helpers
 -- send hidden guild addon messages ("claims") and only the best placed one
@@ -178,6 +179,7 @@ end
 
 local function EndSession(reason)
   pendingReset = nil
+  resetUsedInGroup = false
   if not session then return end
   Log("Session ended: " .. reason)
   session = nil
@@ -326,7 +328,10 @@ local function CmdLead(name, key, guid)
   -- Don't hand over until the whole group is in, or the group would fall
   -- apart when the helper leaves.
   local others = OthersInGroup()
-  if others < db.groupSize then
+  -- After a !reset the group is about the reset, not main + alt, so anyone
+  -- in it can take lead straight away.
+  local needed = resetUsedInGroup and 1 or db.groupSize
+  if others < needed then
     Whisper(name, "Not yet: " .. others .. " of " .. db.groupSize
       .. " characters are in the group. Type !farm from your alt"
       .. ((session and session.code) and (" with code " .. session.code) or "")
@@ -389,6 +394,7 @@ local function CmdReset(name, key, guid)
   end
   local token = {}
   pendingReset = { name = name, key = key, token = token }
+  resetUsedInGroup = true
   if session then session.startedAt = GetTime() end -- don't time out mid-countdown
   local delay = db.resetDelay
   PartyMessage("Resetting instances in " .. delay .. " seconds. Step outside the instance or log out.")
@@ -664,6 +670,7 @@ local function OnSystemMessage(msg)
 end
 
 local function OnRosterUpdate()
+  if not IsInGroup() then resetUsedInGroup = false end
   if not session or busyLeaving then return end
   -- If everyone who had joined has left again, the session is over.
   local anyJoined, anyHere = false, false

@@ -42,7 +42,7 @@ Type these in **guild chat**, as a **whisper** to the helper, or in **party chat
 |---|---|
 | `!farm` | Ask for an invite. The next `!farm` after yours (normally your alt) joins your group. |
 | `!farm <code>` | Use the same code on both characters, for example `!farm 42`. Only characters using that code are grouped together, so nobody else can slip into your group. Codes can be up to 12 characters. |
-| `!lead` | Take leader. This only works once both characters are actually in the group. After that the helper leaves. |
+| `!lead` | Take leader. This only works once both characters are actually in the group, unless someone in the group used `!reset`, in which case it works straight away. After that the helper leaves. |
 | `!reset` | Once you're in the helper's group, the helper resets instances 60 seconds later, with a countdown in party chat. Step outside or log out before it happens. The result is posted in party chat. |
 | `!cancel` | Leave the line, cancel a pending reset, or end your current group with the helper. |
 | `!help` | The helper whispers you a short how-to. |

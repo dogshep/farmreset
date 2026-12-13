@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+- After someone in the group uses `!reset`, `!lead` works straight away. There's no need to wait for a second character to join.
+- In a normal `!farm` group without a reset, `!lead` still waits until both characters are in.
+
 ## 1.1.2
 - The `!reset` countdown now says "Step outside the instance or log out", since logging out works just as well as leaving.
 
