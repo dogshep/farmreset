@@ -17,6 +17,7 @@ If the helper is already busy, later requests wait in line and get a whisper whe
 | `!farm` | Ask for an invite. The next `!farm` after yours joins your group. |
 | `!farm <code>` | Use the same code on both characters (for example `!farm 42`) so only your own alt joins. |
 | `!lead` | Take leader (whisper, party or guild chat). Only works once both characters are in the group. The helper then leaves. |
+| `!reset` | Once you're in the helper's group, the helper resets instances 60 seconds later. It counts down in party chat. Be outside the instance and online by then. |
 | `!cancel` | Leave the line, or end your session. |
 | `!help` | Get a short how-to by whisper. |
 
@@ -33,6 +34,7 @@ If the helper is already busy, later requests wait in line and get a whisper whe
 - `invitetimeout <seconds>`: time to accept an invite (default 90)
 - `cooldown <seconds>`: minimum time between commands from one player (default 5)
 - `spamlimit <n>`: commands a minute before a player is ignored (default 6)
+- `resetdelay <seconds>`: wait between `!reset` and the reset (default 60)
 - `mutetime <seconds>`: how long a spamming player is ignored (default 300)
 - `unmute`: stop ignoring everyone
 - `coordinate on|off`: share guild chat requests with other helpers so only one answers (default on)

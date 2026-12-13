@@ -23,6 +23,7 @@ local DEFAULTS = {
   cooldown = 5,          -- seconds between commands from one player
   spamLimit = 6,         -- commands per minute before a player is muted
   muteTime = 300,        -- seconds a spamming player is ignored
+  resetDelay = 60,       -- seconds between !reset and resetting instances
 }
 
 local db
@@ -34,6 +35,9 @@ local mutedUntil = {} -- key -> time a spamming player is ignored until
 local sentLog = {}   -- key -> list of { time, msg } whispers sent to them
 local busyLeaving = false
 local combatNoticeShown = false
+local pendingReset -- { name, key, token } while a !reset countdown runs
+local resetReportUntil = 0 -- forward reset results to the requester until then
+local resetRequester
 
 -- Several guildies may run Farm Reset. For guild chat commands the helpers
 -- send hidden guild addon messages ("claims") and only the best placed one
@@ -133,6 +137,18 @@ local SYSTEM_FAILS = {
   { pattern = ToPattern(ERR_PLAYER_WRONG_FACTION), reason = "notFound" },
 }
 local JOINED_PATTERN = ToPattern(ERR_JOINED_GROUP_S)
+local RESET_PATTERNS = {
+  ToPattern(INSTANCE_RESET_SUCCESS),
+  ToPattern(INSTANCE_RESET_FAILED),
+  ToPattern(INSTANCE_RESET_FAILED_OFFLINE),
+  ToPattern(INSTANCE_RESET_FAILED_ZONING),
+}
+local function IsResetResult(msg)
+  for _, p in pairs(RESET_PATTERNS) do
+    if p and msg:match(p) then return true end
+  end
+  return false
+end
 
 ------------------------------------------------------------------------
 -- Sessions
@@ -161,6 +177,7 @@ local function RemoveFromSession(key)
 end
 
 local function EndSession(reason)
+  pendingReset = nil
   if not session then return end
   Log("Session ended: " .. reason)
   session = nil
@@ -346,7 +363,65 @@ local function CmdLead(name, key, guid)
   C_Timer.After(1, confirm)
 end
 
+local function PartyMessage(msg)
+  if IsInGroup() then pcall(SendChatMessage, "[Farm Reset] " .. msg, "PARTY") end
+end
+
+local function CmdReset(name, key, guid)
+  if not FindGroupUnit(name, guid) and not InMyGroup(name) then
+    Whisper(name, "Type !farm to get invited first, then !reset.")
+    return
+  end
+  if not UnitIsGroupLeader("player") then
+    if session and session.members[key] then
+      Whisper(name, "I'm not the group leader, so I can't reset instances.")
+    end
+    Log("!reset from " .. name .. " ignored: this character is not group leader")
+    return
+  end
+  if pendingReset then
+    Whisper(name, "A reset is already counting down.")
+    return
+  end
+  if not ResetInstances then
+    Whisper(name, "Sorry, resetting instances isn't available to addons here.")
+    return
+  end
+  local token = {}
+  pendingReset = { name = name, key = key, token = token }
+  if session then session.startedAt = GetTime() end -- don't time out mid-countdown
+  local delay = db.resetDelay
+  PartyMessage("Resetting instances in " .. delay .. " seconds. Everyone must be outside and online.")
+  Log("Reset requested by " .. name .. ", resetting in " .. delay .. "s")
+  if delay > 15 then
+    C_Timer.After(delay - 10, function()
+      if pendingReset and pendingReset.token == token then
+        PartyMessage("Resetting instances in 10 seconds.")
+      end
+    end)
+  end
+  C_Timer.After(delay, function()
+    if not (pendingReset and pendingReset.token == token) then return end
+    pendingReset = nil
+    if not IsInGroup() or not UnitIsGroupLeader("player") then
+      Log("Reset skipped: no longer leading the group")
+      return
+    end
+    resetRequester = name
+    resetReportUntil = GetTime() + 5
+    if Call("Reset instances", ResetInstances) then
+      PartyMessage("Reset sent. Type !lead to take leader, or !cancel to end.")
+      Log("Reset instances for " .. name)
+    end
+  end)
+end
+
 local function CmdCancel(name, key)
+  if pendingReset and pendingReset.key == key then
+    pendingReset = nil
+    PartyMessage("Reset cancelled.")
+    return
+  end
   local pos = QueuePosition(key)
   if pos then
     table.remove(queue, pos)
@@ -368,6 +443,8 @@ local function CmdHelp(name)
   Whisper(name, "Type !farm on your main and accept the invite, then !farm on your alt. "
     .. "Then type !lead and I'll make you leader and leave. Use !farm <code> on both "
     .. "characters to make sure nobody else joins. !cancel to stop.")
+  Whisper(name, "Once in my group, type !reset and I'll reset instances "
+    .. db.resetDelay .. " seconds later. Be outside the instance by then.")
 end
 
 ------------------------------------------------------------------------
@@ -397,7 +474,7 @@ end
 ClaimScore = function(cmd, key, code)
   local mine = (session and session.members[key]) or QueuePosition(key)
   if mine then return 0 end -- it's my player: always mine
-  if cmd == "lead" or cmd == "cancel" then
+  if cmd == "lead" or cmd == "cancel" or cmd == "reset" then
     return 90 -- not mine; answer only if no helper owns them
   end
   if cmd == "help" then return 10 end
@@ -464,7 +541,8 @@ local function HandleChat(text, sender, source, guid)
 
   local cmd, arg = text:lower():match("^%s*!(%a+)%s*(%S*)")
   if not cmd then return end
-  if cmd ~= "farm" and cmd ~= "lead" and cmd ~= "cancel" and cmd ~= "help" then return end
+  if cmd ~= "farm" and cmd ~= "lead" and cmd ~= "cancel" and cmd ~= "help"
+      and cmd ~= "reset" then return end
 
   local key = Key(sender)
   if IsMe(sender, guid) then return end
@@ -516,6 +594,8 @@ local function HandleChat(text, sender, source, guid)
       CmdFarm(sender, key, code)
     elseif cmd == "lead" then
       CmdLead(sender, key, guid)
+    elseif cmd == "reset" then
+      CmdReset(sender, key, guid)
     elseif cmd == "cancel" then
       CmdCancel(sender, key)
     else
@@ -556,7 +636,13 @@ local function InviteFailed(shortName, reason)
 end
 
 local function OnSystemMessage(msg)
-  if not session or IsSecret(msg) then return end
+  if IsSecret(msg) then return end
+  -- Pass reset results ("X has been reset.", "Cannot reset X...") to the group.
+  if resetRequester and GetTime() < resetReportUntil and IsResetResult(msg) then
+    PartyMessage(msg)
+    return
+  end
+  if not session then return end
   for _, f in ipairs(SYSTEM_FAILS) do
     local who = f.pattern and msg:match(f.pattern)
     if who then
@@ -712,7 +798,8 @@ local function ShowStatus()
     .. ", group size " .. db.groupSize
     .. ", invite timeout " .. db.inviteTimeout .. "s"
     .. ", session timeout " .. db.sessionTimeout .. "s"
-    .. ", cooldown " .. db.cooldown .. "s, spam limit " .. db.spamLimit .. "/min")
+    .. ", cooldown " .. db.cooldown .. "s, spam limit " .. db.spamLimit .. "/min"
+    .. ", reset delay " .. db.resetDelay .. "s")
   if session then
     local names = {}
     for _, m in pairs(session.members) do
@@ -764,6 +851,9 @@ SlashCmdList.FARMRESET = function(input)
   elseif cmd == "spamlimit" and num and num >= 2 then
     db.spamLimit = math.floor(num)
     Print("spam limit " .. db.spamLimit .. " commands a minute")
+  elseif cmd == "resetdelay" and num and num >= 5 then
+    db.resetDelay = num
+    Print("reset delay " .. num .. "s")
   elseif cmd == "mutetime" and num and num >= 0 then
     db.muteTime = num
     Print("spammers ignored for " .. num .. "s")
@@ -788,7 +878,7 @@ SlashCmdList.FARMRESET = function(input)
   elseif cmd == "status" or cmd == "" then
     ShowStatus()
     if cmd == "" then
-      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | cooldown <sec> | spamlimit <n> | mutetime <sec> | unmute | coordinate on|off | debug on|off | check")
+      Print("/farmreset on | off | status | clear | guildonly on|off | size 1-4 | timeout <sec> | invitetimeout <sec> | cooldown <sec> | spamlimit <n> | mutetime <sec> | resetdelay <sec> | unmute | coordinate on|off | debug on|off | check")
     end
   else
     Print("unknown option. Type /farmreset for the list.")

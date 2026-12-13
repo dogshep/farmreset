@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+- New `!reset` command. Once you're in the helper's group, type `!reset` and the helper resets instances 60 seconds later. It counts down in party chat (at the start and with 10 seconds left) and posts the result.
+- Everyone in the group must be outside the instance and online when the reset happens, or the game refuses it.
+- `!cancel` also cancels a pending reset.
+- New setting `/fr resetdelay <seconds>` (default 60).
+- `!help` now mentions `!reset`.
+
 ## 1.0.4
 - The helper is now quiet by default. Activity messages (combat note, "Got !farm by guild…", invite and leader reports, login line) only show with `/fr debug on`.
 - Added `/fr debug on|off`. `/fr verbose` still works as another name for it.

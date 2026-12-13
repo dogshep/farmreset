@@ -29,7 +29,8 @@ Type these in **guild chat**, as a **whisper** to the helper, or in **party chat
 | `!farm` | Ask for an invite. The next `!farm` after yours (normally your alt) joins your group. |
 | `!farm <code>` | Use the same code on both characters, for example `!farm 42`. Only characters using that code are grouped together, so nobody else can slip into your group. Codes can be up to 12 characters. |
 | `!lead` | Take leader. This only works once both characters are actually in the group. After that the helper leaves. |
-| `!cancel` | Leave the line, or end your current group with the helper. |
+| `!reset` | Once you're in the helper's group, the helper resets instances 60 seconds later, with a countdown in party chat. Everyone in the group must be outside the instance and online when it happens. The result is posted in party chat. |
+| `!cancel` | Leave the line, cancel a pending reset, or end your current group with the helper. |
 | `!help` | The helper whispers you a short how-to. |
 
 Commands aren't case sensitive.
@@ -53,6 +54,7 @@ These are typed on the helper character. `/farmreset` and `/fr` both work.
 | `/fr invitetimeout <seconds>` | How long someone has to accept an invite. Minimum 30. | 90 |
 | `/fr cooldown <seconds>` | Minimum time between commands from the same player. | 5 |
 | `/fr spamlimit <number>` | How many commands a player can send in one minute before being ignored. Minimum 2. | 6 |
+| `/fr resetdelay <seconds>` | Wait between `!reset` and the reset. Minimum 5. | 60 |
 | `/fr mutetime <seconds>` | How long a spamming player is ignored. | 300 |
 | `/fr unmute` | Stop ignoring everyone who was muted for spam. | |
 | `/fr coordinate on` or `off` | Share guild chat requests with other helpers so only one answers. | on |
@@ -69,6 +71,7 @@ Settings are saved between sessions.
 - **Farm codes.** These are optional and keep strangers out of your group when several people ask at once.
 - **A fair line.** One group at a time, served in order, with a whisper when it's your turn.
 - **Safe hand-off.** Leader is only passed once everyone is in, so the group never falls apart when the helper leaves.
+- **Instance resets.** In the helper's group, type `!reset` and the helper (as leader) resets instances after a 60 second countdown, giving everyone time to get out.
 - **Timeouts.** Unaccepted invites and abandoned groups are cleaned up automatically, and the helper moves on to the next person.
 - **Clear replies.** The helper tells players what happened, for example when the invite was sent, when they're already in a group, when an invite was declined or timed out, or when it's their turn.
 - **Anti-spam, both ways.**
