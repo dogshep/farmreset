@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+- Fixed: in a group put together by hand, `!reset`, `!lead` and other commands typed in party chat were ignored. They now work whenever the helper leads the group.
+- `/fr status` now shows a hand-made group and whether you lead it, instead of "no active group".
+
 ## 1.1.0
 - New `!reset` command. Once you're in the helper's group, type `!reset` and the helper resets instances 60 seconds later. It counts down in party chat (at the start and with 10 seconds left) and posts the result.
 - Everyone in the group must be outside the instance and online when the reset happens, or the game refuses it.

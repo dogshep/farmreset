@@ -410,7 +410,8 @@ local function CmdReset(name, key, guid)
     resetRequester = name
     resetReportUntil = GetTime() + 5
     if Call("Reset instances", ResetInstances) then
-      PartyMessage("Reset sent. Type !lead to take leader, or !cancel to end.")
+      PartyMessage(session and "Reset sent. Type !lead to take leader, or !cancel to end."
+        or "Reset sent. Type !lead to take leader.")
       Log("Reset instances for " .. name)
     end
   end)
@@ -550,7 +551,12 @@ local function HandleChat(text, sender, source, guid)
   -- Who may use it: guild chat is guild by definition; party chat only from
   -- session members; whispers from guild members unless opened up.
   if source == "party" then
-    if not (session and session.members[key]) then return end
+    -- Party chat: our own session's players, or anyone in a group this
+    -- character leads (for example one put together by hand).
+    if not (session and session.members[key])
+        and not (IsInGroup() and UnitIsGroupLeader("player")) then
+      return
+    end
   elseif source == "whisper" and not db.allowNonGuild
       and not (session and session.members[key]) and not InMyGroup(sender)
       and not IsGuildMember(sender) then
@@ -806,6 +812,14 @@ local function ShowStatus()
       table.insert(names, m.name .. (m.joined and "" or " (invited)"))
     end
     Print("current group" .. (session.code and (" [code " .. session.code .. "]") or "") .. ": " .. table.concat(names, ", "))
+  elseif IsInGroup() then
+    local names = {}
+    for i = 1, 4 do
+      local n = UnitName("party" .. i)
+      if n and not IsSecret(n) then table.insert(names, n) end
+    end
+    Print("in a group set up by hand (" .. (UnitIsGroupLeader("player") and "you lead it" or "you're not leader")
+      .. "): " .. table.concat(names, ", ") .. ". !lead and !reset work here if you're leader.")
   else
     Print("no active group")
   end
