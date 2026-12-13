@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.2
+- The `!reset` countdown now says "Step outside the instance or log out", since logging out works just as well as leaving.
+
 ## 1.1.1
 - Fixed: in a group put together by hand, `!reset`, `!lead` and other commands typed in party chat were ignored. They now work whenever the helper leads the group.
 - `/fr status` now shows a hand-made group and whether you lead it, instead of "no active group".

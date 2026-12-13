@@ -17,7 +17,7 @@ If the helper is already busy, later requests wait in line and get a whisper whe
 | `!farm` | Ask for an invite. The next `!farm` after yours joins your group. |
 | `!farm <code>` | Use the same code on both characters (for example `!farm 42`) so only your own alt joins. |
 | `!lead` | Take leader (whisper, party or guild chat). Only works once both characters are in the group. The helper then leaves. |
-| `!reset` | Once you're in the helper's group, the helper resets instances 60 seconds later. It counts down in party chat. Be outside the instance and online by then. |
+| `!reset` | Once you're in the helper's group, the helper resets instances 60 seconds later. It counts down in party chat. Step outside the instance or log out by then. |
 | `!cancel` | Leave the line, or end your session. |
 | `!help` | Get a short how-to by whisper. |
 

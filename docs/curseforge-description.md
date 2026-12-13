@@ -13,12 +13,12 @@ Made for **WoW: Forever**.
 Finished a clear? Get in the helper's group and type **`!reset`**.
 
 1. The helper posts a countdown in party chat: 60 seconds, then 10 seconds.
-2. Use that time to step outside the instance.
+2. Use that time to step outside the instance, or just log out.
 3. The helper, as group leader, resets instances and posts the result in party chat, for example "Barrow Deeps has been reset."
 
 No more hunting for someone to invite you and click Reset. Type `!cancel` to stop a reset that's counting down. The wait can be changed with `/fr resetdelay`.
 
-> Everyone in the group must be **outside the instance and online** when the reset happens, or the game refuses it. The helper reports why.
+> When the reset happens, nobody in the group can still be inside the instance. Stepping out or logging out both work. If someone is still inside, the game refuses the reset and the helper tells you why.
 
 ---
 
@@ -43,7 +43,7 @@ Type these in **guild chat**, as a **whisper** to the helper, or in **party chat
 | `!farm` | Ask for an invite. The next `!farm` after yours (normally your alt) joins your group. |
 | `!farm <code>` | Use the same code on both characters, for example `!farm 42`. Only characters using that code are grouped together, so nobody else can slip into your group. Codes can be up to 12 characters. |
 | `!lead` | Take leader. This only works once both characters are actually in the group. After that the helper leaves. |
-| `!reset` | Once you're in the helper's group, the helper resets instances 60 seconds later, with a countdown in party chat. Everyone in the group must be outside the instance and online when it happens. The result is posted in party chat. |
+| `!reset` | Once you're in the helper's group, the helper resets instances 60 seconds later, with a countdown in party chat. Step outside or log out before it happens. The result is posted in party chat. |
 | `!cancel` | Leave the line, cancel a pending reset, or end your current group with the helper. |
 | `!help` | The helper whispers you a short how-to. |
 

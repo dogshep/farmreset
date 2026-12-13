@@ -391,7 +391,7 @@ local function CmdReset(name, key, guid)
   pendingReset = { name = name, key = key, token = token }
   if session then session.startedAt = GetTime() end -- don't time out mid-countdown
   local delay = db.resetDelay
-  PartyMessage("Resetting instances in " .. delay .. " seconds. Everyone must be outside and online.")
+  PartyMessage("Resetting instances in " .. delay .. " seconds. Step outside the instance or log out.")
   Log("Reset requested by " .. name .. ", resetting in " .. delay .. "s")
   if delay > 15 then
     C_Timer.After(delay - 10, function()
