@@ -1,20 +1,34 @@
 # Farm Reset
 
-**Turn a spare character into a hands-off farm group helper for your guild.**
+**Your guild's always-on helper for farm groups and instance resets.**
 
-Farming an instance with your alt usually means finding someone to invite both of your characters, pass you leader and drop group. Farm Reset does that automatically. Park a helper character with the addon running, and guild members can set up their own main and alt group just by typing in chat. Nobody has to be at the keyboard.
+Farming means two chores: getting your main and alt into one group with you as leader, and resetting instances between runs. Farm Reset does both. Park a helper character with the addon running, and guild members can handle both themselves by typing in chat. Nobody has to be at the keyboard.
 
 Made for **WoW: Forever**.
 
 ---
 
-## How it works
+## ⟳ Instance resets on demand: `!reset`
+
+Finished a clear? Get in the helper's group and type **`!reset`**.
+
+1. The helper posts a countdown in party chat: 60 seconds, then 10 seconds.
+2. Use that time to step outside the instance.
+3. The helper, as group leader, resets instances and posts the result in party chat, for example "Barrow Deeps has been reset."
+
+No more hunting for someone to invite you and click Reset. Type `!cancel` to stop a reset that's counting down. The wait can be changed with `/fr resetdelay`.
+
+> Everyone in the group must be **outside the instance and online** when the reset happens, or the game refuses it. The helper reports why.
+
+---
+
+## Main and alt farm groups: `!farm` and `!lead`
 
 1. **On your main**, type `!farm` in guild chat or whisper it to the helper. The helper invites you.
 2. **On your alt**, type `!farm` the same way. Your alt is invited to the same group.
 3. **Type `!lead`** by whisper, party chat or guild chat. The helper makes you leader and leaves the group.
 
-That's it. You now have a group of just your main and your alt, with you as leader.
+That's it. You now have a group of just your main and your alt, with you as leader. You can also `!reset` first and `!lead` afterwards.
 
 If the helper is already busy with someone else, you're put in line. The helper whispers you when it's your turn.
 
@@ -71,7 +85,7 @@ Settings are saved between sessions.
 - **Farm codes.** These are optional and keep strangers out of your group when several people ask at once.
 - **A fair line.** One group at a time, served in order, with a whisper when it's your turn.
 - **Safe hand-off.** Leader is only passed once everyone is in, so the group never falls apart when the helper leaves.
-- **Instance resets.** In the helper's group, type `!reset` and the helper (as leader) resets instances after a 60 second countdown, giving everyone time to get out.
+- **Instance resets.** Type `!reset` in the helper's group and the helper resets instances after a countdown. This also works in groups put together by hand, as long as the helper leads.
 - **Timeouts.** Unaccepted invites and abandoned groups are cleaned up automatically, and the helper moves on to the next person.
 - **Clear replies.** The helper tells players what happened, for example when the invite was sent, when they're already in a group, when an invite was declined or timed out, or when it's their turn.
 - **Anti-spam, both ways.**
