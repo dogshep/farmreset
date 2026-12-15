@@ -10,6 +10,8 @@ A WoW: Forever addon for a helper character that sets up farming groups for guil
 
 If the helper is already busy, later requests wait in line and get a whisper when it's their turn.
 
+While the helper character is inside any dungeon or raid, it sends no invites. New `!farm` requests get a whisper to try again later, and the line waits until the helper is back outside.
+
 ## Player commands
 
 | Command | What it does |
