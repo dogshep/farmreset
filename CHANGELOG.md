@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.4
+- The helper no longer invites anyone while its character is inside a dungeon or raid. This works for any dungeon, checked by instance type with a list of dungeon IDs as a backup.
+- A `!farm` sent while the helper is inside gets a whisper to try again in a little while. Anyone already in line keeps their place and is invited once the helper is back outside.
+- With several helpers in the guild, one that's inside a dungeon only answers a guild `!farm` when no other helper can.
+- `/fr status` shows when the helper is inside a dungeon and not inviting.
+
 ## 1.1.3
 - After someone in the group uses `!reset`, `!lead` works straight away. There's no need to wait for a second character to join.
 - In a normal `!farm` group without a reset, `!lead` still waits until both characters are in.

@@ -68,6 +68,53 @@ local function IsSecret(v)
   return issecretvalue and issecretvalue(v) or false
 end
 
+-- Dungeon and raid instance IDs (the 8th value of GetInstanceInfo). The
+-- instance type check below catches any dungeon on its own; this list is a
+-- backup in case the game ever reports a known dungeon with another type.
+local DUNGEON_IDS = {
+  [33] = true,  -- Shadowfang Keep
+  [34] = true,  -- The Stockade
+  [36] = true,  -- The Deadmines
+  [43] = true,  -- Wailing Caverns
+  [47] = true,  -- Razorfen Kraul
+  [48] = true,  -- Blackfathom Deeps
+  [70] = true,  -- Uldaman
+  [90] = true,  -- Gnomeregan
+  [109] = true, -- Sunken Temple
+  [129] = true, -- Razorfen Downs
+  [189] = true, -- Scarlet Monastery
+  [209] = true, -- Zul'Farrak
+  [229] = true, -- Blackrock Spire
+  [230] = true, -- Blackrock Depths
+  [289] = true, -- Scholomance
+  [329] = true, -- Stratholme
+  [349] = true, -- Maraudon
+  [389] = true, -- Ragefire Chasm
+  [429] = true, -- Dire Maul
+  [249] = true, -- Onyxia's Lair
+  [309] = true, -- Zul'Gurub
+  [409] = true, -- Molten Core
+  [469] = true, -- Blackwing Lair
+  [509] = true, -- Ruins of Ahn'Qiraj
+  [531] = true, -- Temple of Ahn'Qiraj
+  [533] = true, -- Naxxramas
+}
+
+-- Is this character inside a dungeon or raid right now? Returns true and the
+-- instance name. Any dungeon counts: the instance type is "party" for every
+-- dungeon and "raid" for every raid, whatever its ID.
+local function InDungeon()
+  if not GetInstanceInfo then return false end
+  local name, instanceType, _, _, _, _, _, instanceID = GetInstanceInfo()
+  if not IsSecret(instanceType) and (instanceType == "party" or instanceType == "raid") then
+    return true, (not IsSecret(name) and name) or "a dungeon"
+  end
+  if not IsSecret(instanceID) and instanceID and DUNGEON_IDS[instanceID] then
+    return true, (not IsSecret(name) and name) or "a dungeon"
+  end
+  return false
+end
+
 local function Key(name)
   return Ambiguate(name, "none"):lower()
 end
@@ -163,6 +210,7 @@ local function MemberCount()
 end
 
 local function AddToSession(name, key)
+  if InDungeon() then return end -- never invite from inside a dungeon
   session.members[key] = { name = name, joined = false, invitedAt = GetTime() }
   session.count = session.count + 1
   if Call("Invite " .. name, InviteFn, name) then
@@ -202,6 +250,7 @@ end
 -- Pull queued players into the current session: same code only when the
 -- session has a code, otherwise the next players in line.
 local function FillFromQueue()
+  if InDungeon() then return end -- the line waits until we're outside
   local i = 1
   while session and MemberCount() < db.groupSize and i <= #queue do
     local entry = queue[i]
@@ -218,6 +267,7 @@ end
 function StartNext()
   if session or busyLeaving or not db.enabled then return end
   if IsInGroup() then return end -- helper is grouped for something else
+  if InDungeon() then return end -- the line waits until we're outside
   local entry = table.remove(queue, 1)
   if not entry then return end
   Whisper(entry.name, "It's your turn! Invite sent. Type !farm from your alt"
@@ -248,6 +298,13 @@ local function CmdFarm(name, key, code)
 
   if not session and IsInGroup() and not busyLeaving then
     Whisper(name, "I'm busy in another group right now. Try again in a little while.")
+    return
+  end
+
+  local inside, where = InDungeon()
+  if inside then
+    Log("Not inviting " .. name .. ": inside " .. where)
+    Whisper(name, "I'm inside a dungeon right now, so I can't invite. Type !farm again in a little while.")
     return
   end
 
@@ -486,6 +543,9 @@ ClaimScore = function(cmd, key, code)
   end
   if cmd == "help" then return 10 end
   -- !farm
+  if InDungeon() then
+    return 85 -- inside a dungeon; answer only if nobody else can
+  end
   if not session and IsInGroup() and not busyLeaving then
     return 80 -- busy in another group; answer only if nobody else can
   end
@@ -813,6 +873,10 @@ local function ShowStatus()
     .. ", session timeout " .. db.sessionTimeout .. "s"
     .. ", cooldown " .. db.cooldown .. "s, spam limit " .. db.spamLimit .. "/min"
     .. ", reset delay " .. db.resetDelay .. "s")
+  local inside, where = InDungeon()
+  if inside then
+    Print("inside " .. where .. ": not sending invites until you're outside")
+  end
   if session then
     local names = {}
     for _, m in pairs(session.members) do

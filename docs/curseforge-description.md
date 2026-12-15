@@ -93,6 +93,7 @@ Settings are saved between sessions.
   - Players have a short cooldown between commands and are ignored for a while if they keep spamming.
 - **Several helpers in one guild.** If more than one guild member runs Farm Reset, the helpers quietly agree over hidden addon messages on who answers each guild chat request, so players only hear from one. The helper already holding a player answers them. Otherwise a helper waiting for that alt goes first, then a free helper, then the one with the shortest line. Every helper needs the current version for this to work.
 - **Busy detection.** If the helper's owner is grouped up and playing, the helper won't hijack the group. It tells players to try again later.
+- **No invites from inside a dungeon.** While the helper character is in any dungeon or raid, it doesn't invite anyone. New requests are told to try again later, and the line picks up once the helper is outside.
 
 ---
 
