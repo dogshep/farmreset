@@ -341,17 +341,31 @@ local function IsMe(sender, guid)
   return k == me or k:match("^(%S+)") == me
 end
 
+-- Unit tokens for everyone else in the group: party1-4, or raid1-40 when the
+-- group has been turned into a raid.
+local function GroupUnits()
+  local units = {}
+  if IsInRaid and IsInRaid() then
+    for i = 1, 40 do
+      local unit = "raid" .. i
+      if UnitExists(unit) and not UnitIsUnit(unit, "player") then table.insert(units, unit) end
+    end
+  else
+    for i = 1, 4 do table.insert(units, "party" .. i) end
+  end
+  return units
+end
+
 local function FindGroupUnit(name, guid)
+  local units = GroupUnits()
   if guid and not IsSecret(guid) and guid ~= "" then
-    for i = 1, 4 do
-      local unit = "party" .. i
+    for _, unit in ipairs(units) do
       local g = UnitGUID(unit)
       if not IsSecret(g) and g == guid then return unit end
     end
   end
   local want = Key(name)
-  for i = 1, 4 do
-    local unit = "party" .. i
+  for _, unit in ipairs(units) do
     local n, realm = UnitName(unit)
     if not IsSecret(n) and n then
       local full = (realm and realm ~= "") and (n .. "-" .. realm) or n
@@ -364,12 +378,21 @@ local function OthersInGroup()
   return math.max(0, (GetNumGroupMembers() or 0) - 1)
 end
 
-local function CmdLead(name, key, guid)
+local function CmdLead(name, key, guid, source)
+  -- Answer where the player asked: in party chat if they used party chat,
+  -- otherwise by whisper.
+  local function Reply(msg)
+    if source == "party" and IsInGroup() then
+      pcall(SendChatMessage, "[Farm Reset] " .. msg, "PARTY")
+    else
+      Whisper(name, msg)
+    end
+  end
   -- Anyone in the helper's group may take lead, even if they were invited by
   -- hand rather than through !farm.
   local unit = FindGroupUnit(name, guid)
   if not unit and not InMyGroup(name) then
-    Whisper(name, "You need to be in my group first. Type !farm.")
+    Reply("You need to be in my group first. Type !farm.")
     Log("!lead from " .. name .. " refused: not in my group")
     return
   end
@@ -377,7 +400,7 @@ local function CmdLead(name, key, guid)
     -- Only speak up if this is a group the helper set up; otherwise we're just
     -- a member of someone else's group and should stay out of it.
     if session and session.members[key] then
-      Whisper(name, "I'm not the group leader, so I can't pass lead.")
+      Reply("I'm not the group leader, so I can't pass lead.")
     end
     Log("!lead from " .. name .. " ignored: this character is not group leader")
     return
@@ -389,7 +412,7 @@ local function CmdLead(name, key, guid)
   -- in it can take lead straight away.
   local needed = resetUsedInGroup and 1 or db.groupSize
   if others < needed then
-    Whisper(name, "Not yet: " .. others .. " of " .. db.groupSize
+    Reply("Not yet: " .. others .. " of " .. db.groupSize
       .. " characters are in the group. Type !farm from your alt"
       .. ((session and session.code) and (" with code " .. session.code) or "")
       .. " and accept the invite, then !lead.")
@@ -405,7 +428,7 @@ local function CmdLead(name, key, guid)
   local function confirm()
     tries = tries + 1
     if UnitIsGroupLeader(target) or not UnitIsGroupLeader("player") then
-      Whisper(name, "You're leader now. Leaving the group. Happy farming!")
+      Reply("You're leader now. Leaving the group. Happy farming!")
       Log("Leader given to " .. name)
       if session then
         EndSession("leader given to " .. name)
@@ -418,7 +441,7 @@ local function CmdLead(name, key, guid)
       Call("Promote " .. name .. " (retry)", PromoteFn, target)
       C_Timer.After(1, confirm)
     else
-      Whisper(name, "Sorry, the game didn't let me pass lead. Try !lead again.")
+      Reply("Sorry, the game didn't let me pass lead. Try !lead again.")
       Print("Promote " .. name .. " did not take effect after 3 tries")
     end
   end
@@ -621,6 +644,7 @@ local function HandleChat(text, sender, source, guid)
     -- character leads (for example one put together by hand).
     if not (session and session.members[key])
         and not (IsInGroup() and UnitIsGroupLeader("player")) then
+      Log("Ignored !" .. cmd .. " in party from " .. sender .. ": I don't lead this group")
       return
     end
   elseif source == "whisper" and not db.allowNonGuild
@@ -665,7 +689,7 @@ local function HandleChat(text, sender, source, guid)
     if cmd == "farm" then
       CmdFarm(sender, key, code)
     elseif cmd == "lead" then
-      CmdLead(sender, key, guid)
+      CmdLead(sender, key, guid, source)
     elseif cmd == "reset" then
       CmdReset(sender, key, guid)
     elseif cmd == "cancel" then
@@ -792,6 +816,12 @@ frame:RegisterEvent("CHAT_MSG_BN_WHISPER")
 frame:RegisterEvent("CHAT_MSG_GUILD")
 frame:RegisterEvent("CHAT_MSG_PARTY")
 frame:RegisterEvent("CHAT_MSG_PARTY_LEADER")
+-- Typing /p in a raid group, or in a group the game treats as an instance
+-- group, arrives as raid or instance chat instead of party chat.
+frame:RegisterEvent("CHAT_MSG_RAID")
+frame:RegisterEvent("CHAT_MSG_RAID_LEADER")
+frame:RegisterEvent("CHAT_MSG_INSTANCE_CHAT")
+frame:RegisterEvent("CHAT_MSG_INSTANCE_CHAT_LEADER")
 frame:RegisterEvent("CHAT_MSG_SYSTEM")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("CHAT_MSG_ADDON")
@@ -821,7 +851,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
         or IsSecret(arg4) then
       if not combatNoticeShown then
         combatNoticeShown = true
-        Log("In combat: chat can't be read by addons, so commands are ignored until combat ends.")
+        if InCombatLockdown and InCombatLockdown() then
+          Log("In combat: chat can't be read by addons, so commands are ignored until combat ends.")
+        else
+          Log("Chat is hidden from addons right now (for example inside an instance), so commands are ignored.")
+        end
       end
       return
     end
@@ -846,7 +880,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
       if char then HandleChat(arg1, char, "whisper") end
     elseif event == "CHAT_MSG_GUILD" then
       HandleChat(arg1, arg2, "guild", senderGuid)
-    elseif event == "CHAT_MSG_PARTY" or event == "CHAT_MSG_PARTY_LEADER" then
+    elseif event == "CHAT_MSG_PARTY" or event == "CHAT_MSG_PARTY_LEADER"
+        or event == "CHAT_MSG_RAID" or event == "CHAT_MSG_RAID_LEADER"
+        or event == "CHAT_MSG_INSTANCE_CHAT" or event == "CHAT_MSG_INSTANCE_CHAT_LEADER" then
       HandleChat(arg1, arg2, "party", senderGuid)
     elseif event == "CHAT_MSG_SYSTEM" then
       OnSystemMessage(arg1)
