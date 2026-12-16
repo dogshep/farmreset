@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.5
+- Fixed: `!lead` typed with `/p` sometimes went unanswered. If the group had turned into a raid, or the game treated it as an instance group, the message arrived as raid or instance chat, which the helper didn't listen to. It now hears all three, and finds the player in raid groups too.
+- When `!lead` is typed in party chat, the helper now answers in party chat instead of by whisper, so everyone sees what happened ("Not yet: 1 of 2 characters…", "You're leader now…").
+- `/fr debug on` now says why a party command was ignored (the helper doesn't lead the group, or chat is hidden from addons, for example while the helper is inside an instance).
+
 ## 1.1.4
 - The helper no longer invites anyone while its character is inside a dungeon or raid. This works for any dungeon, checked by instance type with a list of dungeon IDs as a backup.
 - A `!farm` sent while the helper is inside gets a whisper to try again in a little while. Anyone already in line keeps their place and is invited once the helper is back outside.
